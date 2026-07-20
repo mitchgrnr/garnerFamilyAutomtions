@@ -6,6 +6,9 @@ This repository contains a deployed Notion Worker that automates personal financ
 - **SetTransactionCategoryMapping** (Tool): Matches up personal budget categories with imported financial transactions, callable by custom agents.
 - **syncTransactionCategories** (Sync): A manual backfill sync that relates imported transaction pages to their category mappings in the mapping database.
 - **syncTransactionNames** (Sync): A manual backfill sync that constructs and sets the transaction page titles ("Name" property) using a formulaic concatenation of fields, resolving empty titles left by external syncing tools.
+- **syncWeeklyTasks** (Sync): Generates weekly recurring task instances in **The Diary** database from template configurations.
+- **syncMonthlyTasks** (Sync): Generates monthly recurring task instances in **The Diary** database, supporting days 1-31 and special "last day of month" checkboxes.
+- **syncOnDemandTasks** (Sync): Sequences and generates on-demand task instances in **The Diary** database, triggering next instances and archiving old completed ones based on intervals.
 - **FinTxCreateWebhook** (Webhook): A Notion Automation webhook triggered on page creation to automatically set category mappings. 
 
 ## Known Issues & Limitations
