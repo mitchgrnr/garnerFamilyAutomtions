@@ -1,12 +1,15 @@
 import { Worker } from "@notionhq/workers";
 import * as Schema from "@notionhq/workers/schema";
 import { FinTxCreateWebHook } from "./worker-definitions/webhooks/finTxCreate";
+import { FinTxUpdateWebHook } from "./worker-definitions/webhooks/finTxUpdate";
 import { SetTransactionCategoryMapping } from "./worker-definitions/tools/setTransactionCategoryMapping";
 import { SyncTransactionCategories } from "./worker-definitions/syncs/syncTransactionCategories";
 import { SyncTransactionNames } from "./worker-definitions/syncs/syncTransactionNames";
 import { SyncWeeklyTasks } from "./worker-definitions/syncs/syncWeeklyTasks";
 import { SyncMonthlyTasks } from "./worker-definitions/syncs/syncMonthlyTasks";
 import { SyncOnDemandTasks } from "./worker-definitions/syncs/syncOnDemandTasks";
+import { SyncTransactionRollups } from "./worker-definitions/syncs/syncTransactionRollups";
+import { SyncBudgetLines } from "./worker-definitions/syncs/syncBudgetLines";
 
 const worker = new Worker();
 export default worker;
@@ -24,6 +27,21 @@ worker.webhook(FinTxCreateWebHook.name, {
         await FinTxCreateWebHook.webHookFunction({ payload }, { notion }, { process });
       } catch (error) {
         console.error("Error processing finTxCreate webhook:", error);
+      }
+    }
+  },
+});
+
+worker.webhook(FinTxUpdateWebHook.name, {
+  title: FinTxUpdateWebHook.title,
+  description: FinTxUpdateWebHook.description,
+  execute: async (events, { notion }) => {
+    for (const event of events) {
+      try {
+        const payload = FinTxUpdateWebHook.expectedPayload.fromBody(event.body);
+        await FinTxUpdateWebHook.webHookFunction({ payload }, { notion }, { process });
+      } catch (error) {
+        console.error("Error processing finTxUpdate webhook:", error);
       }
     }
   },
@@ -83,4 +101,16 @@ worker.sync(SyncOnDemandTasks.name, {
   database: syncs,
   schedule: SyncOnDemandTasks.schedule,
   execute: (state, context) => SyncOnDemandTasks.execute(state, context),
+});
+
+worker.sync(SyncTransactionRollups.name, {
+  database: syncs,
+  schedule: SyncTransactionRollups.schedule,
+  execute: (state, context) => SyncTransactionRollups.execute(state, context),
+});
+
+worker.sync(SyncBudgetLines.name, {
+  database: syncs,
+  schedule: SyncBudgetLines.schedule,
+  execute: (state, context) => SyncBudgetLines.execute(state, context),
 });

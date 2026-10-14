@@ -8,6 +8,7 @@ import {
   getLookaheadDates,
   getTemplateUniqueId,
   upsertTask,
+  padTimeStr,
 } from "../../../utils";
 
 /**
@@ -33,7 +34,7 @@ async function processWeeklyTemplateForDate(
   const isChecked = template.properties?.[context.weekday]?.checkbox === true;
   if (!isChecked) return;
   const rawTime = template.properties?.[`${context.weekday} Start Time`]?.rich_text?.[0]?.text?.content;
-  const timeStr = /^\d{2}:\d{2}$/.test(rawTime || "") ? rawTime : "08:00";
+  const timeStr = padTimeStr(rawTime);
   const templateId = getTemplateUniqueId(template);
   const templateTaskId = `${templateId}_${context.dateStr}`;
   const dueISO = getCentralDateTimeISO(context.dateStr, timeStr);

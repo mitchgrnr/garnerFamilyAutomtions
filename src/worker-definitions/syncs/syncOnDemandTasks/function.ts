@@ -5,6 +5,7 @@ import {
   buildSyncResult,
   getTemplateUniqueId,
   upsertTask,
+  padTimeStr,
 } from "../../../utils";
 
 /**
@@ -41,7 +42,7 @@ function getNextDueISO(prevDueStr: string, template: any): string {
   const nextDate = calculateNextDueDate(prevDate, count, unit);
   const dateStr = getCentralDateStr(nextDate);
   const rawTime = template.properties?.["Start time"]?.rich_text?.[0]?.text?.content;
-  const timeStr = /^\d{2}:\d{2}$/.test(rawTime || "") ? rawTime : "08:00";
+  const timeStr = padTimeStr(rawTime);
   return getCentralDateTimeISO(dateStr, timeStr);
 }
 
@@ -56,7 +57,7 @@ async function findActiveOnDemandTask(notion: Client, diaryDsId: string, templat
     data_source_id: diaryDsId,
     filter: {
       and: [
-        { property: "Template Task ID", rich_text: { equals: templateTaskId } },
+        { property: "Template Task ID", rich_text: { starts_with: templateTaskId + "_" } },
         { property: "Status", status: { does_not_equal: "Done" } },
       ],
     },
@@ -76,7 +77,7 @@ async function getCompletedTasksForTemplate(notion: Client, diaryDsId: string, t
     data_source_id: diaryDsId,
     filter: {
       and: [
-        { property: "Template Task ID", rich_text: { equals: templateTaskId } },
+        { property: "Template Task ID", rich_text: { starts_with: templateTaskId + "_" } },
         { property: "Status", status: { equals: "Done" } },
       ],
     },
@@ -110,35 +111,42 @@ async function createFirstInstance(notion: Client, diaryDsId: string, template: 
   const templateId = getTemplateUniqueId(template);
   const todayStr = getCentralDateStr(new Date());
   const rawTime = template.properties?.["Start time"]?.rich_text?.[0]?.text?.content;
-  const timeStr = /^\d{2}:\d{2}$/.test(rawTime || "") ? rawTime : "08:00";
+  const timeStr = padTimeStr(rawTime);
+  const itemTypeSelect = template.properties?.["Item type"]?.select || template.properties?.["Item Type"]?.select;
   await upsertTask(notion, diaryDsId, {
-    templateTaskId: templateId,
+    templateTaskId: `${templateId}_${todayStr}`,
     name: template.properties?.["Task name"]?.title?.[0]?.text?.content ?? "Untitled Task",
     dueISO: getCentralDateTimeISO(todayStr, timeStr),
     assignees: template.properties?.["Assigned people"]?.people ?? [],
     duration: template.properties?.["Duration (min)"]?.number ?? null,
-    itemType: template.properties?.["Item Type"]?.select?.name ?? null,
+    itemType: itemTypeSelect?.name ?? null,
   });
 }
 
 /**
  * Creates the next sequential instance of an on-demand task.
- * @param notion Notion Client.
- * @param diaryDsId The Diary Data Source ID.
+ * @param context Context with notion client and diary datasource ID.
  * @param template On-demand template.
  * @param lastCompleted The last completed task page.
  */
-async function createNextInstance(notion: Client, diaryDsId: string, template: any, lastCompleted: any): Promise<void> {
+async function createNextInstance(
+  context: { notion: Client; diaryDsId: string },
+  template: any,
+  lastCompleted: any
+): Promise<void> {
+  const { notion, diaryDsId } = context;
   const templateId = getTemplateUniqueId(template);
   const lastDue = lastCompleted.properties?.["Due date"]?.date?.start ?? getCentralDateStr(new Date());
   const nextDueISO = getNextDueISO(lastDue, template);
+  const nextDateStr = nextDueISO.substring(0, 10);
+  const itemTypeSelect = template.properties?.["Item type"]?.select || template.properties?.["Item Type"]?.select;
   await upsertTask(notion, diaryDsId, {
-    templateTaskId: templateId,
+    templateTaskId: `${templateId}_${nextDateStr}`,
     name: template.properties?.["Task name"]?.title?.[0]?.text?.content ?? "Untitled Task",
     dueISO: nextDueISO,
     assignees: template.properties?.["Assigned people"]?.people ?? [],
     duration: template.properties?.["Duration (min)"]?.number ?? null,
-    itemType: template.properties?.["Item Type"]?.select?.name ?? null,
+    itemType: itemTypeSelect?.name ?? null,
   });
 }
 
@@ -162,7 +170,7 @@ async function processOnDemandTemplate(notion: Client, context: { diaryDsId: str
     const db = b.properties?.["Due date"]?.date?.start ?? "";
     return db.localeCompare(da);
   });
-  await createNextInstance(notion, context.diaryDsId, template, sorted[0]);
+  await createNextInstance({ notion, diaryDsId: context.diaryDsId }, template, sorted[0]);
   await archiveOldCompletedTasks(notion, completed);
 }
 
@@ -174,8 +182,9 @@ export default async function SyncFunction(state: any, { notion }: { notion: any
   const onDemandDsId = process.env.ON_DEMAND_TASKS_DS_ID!;
   const diaryDsId = process.env.DIARY_DS_ID!;
   const context = { diaryDsId };
+  const query = notion.dataSources.query as any;
 
-  for await (const template of iteratePaginatedAPI(notion.dataSources.query as any, { data_source_id: onDemandDsId } as any)) {
+  for await (const template of iteratePaginatedAPI(query, { data_source_id: onDemandDsId } as any)) {
     await processOnDemandTemplate(notion, context, template);
   }
   return buildSyncResult("syncOnDemandTasks", "synced", false);

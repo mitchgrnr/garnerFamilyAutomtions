@@ -103,3 +103,15 @@ export function addMinutesToISO(isoStr: string, minutes: number): string {
   const timeStr = getCentralTimeStr(future);
   return getCentralDateTimeISO(dateStr, timeStr);
 }
+
+/**
+ * Normalizes an HH:MM time string, padding single-digit hours to HH:MM format.
+ * Defaults to "08:00" if empty or invalid.
+ * @param rawTime Input time string from template.
+ */
+export function padTimeStr(rawTime: string | null | undefined): string {
+  const trimmed = (rawTime || "").trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return "08:00";
+  return `${match[1].padStart(2, "0")}:${match[2]}`;
+}

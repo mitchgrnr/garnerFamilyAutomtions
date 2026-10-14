@@ -9,6 +9,7 @@ import {
   getLookaheadDates,
   getTemplateUniqueId,
   upsertTask,
+  padTimeStr,
 } from "../../../utils";
 
 /**
@@ -28,7 +29,7 @@ async function processMonthlyTemplateForDate(
   if (!isChecked && !isLastChecked) return;
   const timeProp = isLastChecked ? "last day of month Start Time" : `${dayStr} Start Time`;
   const rawTime = template.properties?.[timeProp]?.rich_text?.[0]?.text?.content;
-  const timeStr = /^\d{2}:\d{2}$/.test(rawTime || "") ? rawTime : "08:00";
+  const timeStr = padTimeStr(rawTime);
   await upsertTask(notion, context.diaryDsId, {
     templateTaskId: `${getTemplateUniqueId(template)}_${context.dateStr}`,
     name: template.properties?.["Task name"]?.title?.[0]?.text?.content ?? "Untitled Task",

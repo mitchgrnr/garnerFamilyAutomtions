@@ -9,7 +9,10 @@ This repository contains a deployed Notion Worker that automates personal financ
 - **syncWeeklyTasks** (Sync): Generates weekly recurring task instances in **The Diary** database from template configurations.
 - **syncMonthlyTasks** (Sync): Generates monthly recurring task instances in **The Diary** database, supporting days 1-31 and special "last day of month" checkboxes.
 - **syncOnDemandTasks** (Sync): Sequences and generates on-demand task instances in **The Diary** database, triggering next instances and archiving old completed ones based on intervals.
-- **FinTxCreateWebhook** (Webhook): A Notion Automation webhook triggered on page creation to automatically set category mappings. 
+- **syncTransactionRollups** (Sync): Automated batch rollup worker running ~4x daily (`schedule: "6h"`) that dynamically ensures `YYYY-MM` USD number columns exist on **Budget Categories** and **Parent Budget Categories**, aggregating transaction amounts across all bank records and populating period totals.
+- **syncBudgetLines** (Sync): Aggregates monthly budget line item amounts from the **Budget Lines** data source (`YYYY-MM Budget` columns) and rolls them up to **Budget Categories** and **Parent Budget Categories**.
+- **FinTxCreateWebhook** (Webhook): A Notion Automation webhook triggered on page creation to automatically set category mappings.
+- **finTxUpdate** (Webhook): Triggered on transaction updates (e.g. category mapping changes). Recalculates affected `YYYY-MM` month-year columns for previous and new upstream Budget and Parent Categories, and updates the transaction's `Last Synced Category Mapping`.
 
 ## Known Issues & Limitations
 > [!WARNING]
