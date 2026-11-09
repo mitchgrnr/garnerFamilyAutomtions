@@ -10,6 +10,9 @@ import { SyncMonthlyTasks } from "./worker-definitions/syncs/syncMonthlyTasks";
 import { SyncOnDemandTasks } from "./worker-definitions/syncs/syncOnDemandTasks";
 import { SyncTransactionRollups } from "./worker-definitions/syncs/syncTransactionRollups";
 import { SyncBudgetLines } from "./worker-definitions/syncs/syncBudgetLines";
+import { TimecardActionWebHook } from "./worker-definitions/webhooks/timecardAction";
+import { ManageTimecardTool } from "./worker-definitions/tools/manageTimecard";
+import { SyncCentralTasks } from "./worker-definitions/syncs/syncCentralTasks";
 
 const worker = new Worker();
 export default worker;
@@ -47,6 +50,21 @@ worker.webhook(FinTxUpdateWebHook.name, {
   },
 });
 
+worker.webhook(TimecardActionWebHook.name, {
+  title: TimecardActionWebHook.title,
+  description: TimecardActionWebHook.description,
+  execute: async (events, { notion }) => {
+    for (const event of events) {
+      try {
+        const payload = TimecardActionWebHook.expectedPayload.fromBody(event.body);
+        await TimecardActionWebHook.webHookFunction({ payload }, { notion }, { process });
+      } catch (error) {
+        console.error("Error processing timecardAction webhook:", error);
+      }
+    }
+  },
+});
+
 // Tools
 worker.tool(SetTransactionCategoryMapping.name, {
   title: SetTransactionCategoryMapping.title,
@@ -55,6 +73,16 @@ worker.tool(SetTransactionCategoryMapping.name, {
   outputSchema: SetTransactionCategoryMapping.outputSchema,
   execute: async (input, { notion }) => {
     return SetTransactionCategoryMapping.toolFunction({ input }, { notion }, { process });
+  },
+});
+
+worker.tool(ManageTimecardTool.name, {
+  title: ManageTimecardTool.title,
+  description: ManageTimecardTool.description,
+  schema: ManageTimecardTool.schema,
+  outputSchema: ManageTimecardTool.outputSchema,
+  execute: async (input, { notion }) => {
+    return ManageTimecardTool.toolFunction({ input }, { notion }, { process });
   },
 });
 
@@ -113,4 +141,10 @@ worker.sync(SyncBudgetLines.name, {
   database: syncs,
   schedule: SyncBudgetLines.schedule,
   execute: (state, context) => SyncBudgetLines.execute(state, context),
+});
+
+worker.sync(SyncCentralTasks.name, {
+  database: syncs,
+  schedule: SyncCentralTasks.schedule,
+  execute: (state, context) => SyncCentralTasks.execute(state, context),
 });

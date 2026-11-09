@@ -13,6 +13,9 @@ This repository contains a deployed Notion Worker that automates personal financ
 - **syncBudgetLines** (Sync): Aggregates monthly budget line item amounts from the **Budget Lines** data source (`YYYY-MM Budget` columns) and rolls them up to **Budget Categories** and **Parent Budget Categories**.
 - **FinTxCreateWebhook** (Webhook): A Notion Automation webhook triggered on page creation to automatically set category mappings.
 - **finTxUpdate** (Webhook): Triggered on transaction updates (e.g. category mapping changes). Recalculates affected `YYYY-MM` month-year columns for previous and new upstream Budget and Parent Categories, and updates the transaction's `Last Synced Category Mapping`.
+- **manageTimecard** (Tool): Automates punch-in, punch-out, and task switching with single-active-punch enforcement and default task priority resolution.
+- **timecardAction** (Webhook): Notion Automation webhook handler for interactive Punch In, Punch Out, and Switch Task actions.
+- **syncCentralTasks** (Sync): Automated central task registry sync running 4x daily (`schedule: "6h"`) across all workspace task databases, embedding links back to the original task pages.
 
 ## Known Issues & Limitations
 > [!WARNING]
