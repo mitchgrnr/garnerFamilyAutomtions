@@ -1,45 +1,72 @@
-import { Client, iteratePaginatedAPI } from "@notionhq/client";
+import { Client } from "@notionhq/client";
 import {
-  formatMonthKey,
-  ensureNumberColumnsExist,
-  loadHierarchyLookups,
-  RollupEnv,
-  HierarchyLookups,
-  TX_CATEGORY_MAP_PROP,
-  withRetries,
-  buildSyncResult,
+	addRoundedAmount,
+	buildSyncResult,
+	ensureNumberColumnsExist,
+	formatMonthKey,
+	HierarchyLookups,
+	loadHierarchyLookups,
+	RollupEnv,
+	TX_CATEGORY_MAP_PROP,
+	updateChangedCategoryTotals,
+	withRetries,
 } from "../../../utils";
 
-interface RollupTotals {
-  budgetTotals: Map<string, Map<string, number>>;
-  parentTotals: Map<string, Map<string, number>>;
-  allMonths: Set<string>;
+const PAGES_PER_EXECUTION = 15;
+const TX_FILTER_PROPS = ["Date", "Amount", TX_CATEGORY_MAP_PROP];
+
+export interface RollupTotals {
+	budgetTotals: Map<string, Map<string, number>>;
+	parentTotals: Map<string, Map<string, number>>;
+	allMonths: Set<string>;
+}
+
+export interface SerializedRollupState {
+	syncID: string;
+	cursor: string;
+	processedPages: number;
+	budgetTotals: Record<string, Record<string, number>>;
+	parentTotals: Record<string, Record<string, number>>;
+	allMonths: string[];
+	mapToBudget: Record<string, string>;
+	budgetToParent: Record<string, string>;
+}
+
+interface ActiveRollupSession {
+	syncID: string;
+	cursor?: string;
+	processedPages: number;
+	totals: RollupTotals;
+	lookups: HierarchyLookups;
 }
 
 /**
  * Main execute handler for the transaction rollups sync worker.
+ * Paginates transaction queries in 15-page batches via state and diff-updates category totals on completion.
  *
- * @param state - Notion worker state.
+ * @param state - Serialized pagination state from previous cycle step, if any.
  * @param context - Execution context with Notion client.
  * @returns Sync result object for managed database.
  */
 export default async function SyncFunction(
-  state: any,
-  { notion }: { notion: Client }
+	state: any,
+	{ notion }: { notion: Client }
 ): Promise<any> {
-  const env = getSyncEnv();
-  const lookups = await loadHierarchyLookups(notion, env);
-  const totals = await aggregateAllTransactions(notion, env, lookups);
-  const months = Array.from(totals.allMonths).sort();
+	const env = getSyncEnv();
+	const session = await initOrResumeSession(notion, env, state as SerializedRollupState | undefined);
+	const nextCursor = await aggregatePageBatch(notion, env.FIN_TRANSACTIONS_DS_ID, session);
 
-  await ensureNumberColumnsExist(notion, env.BUDGET_CAT_DS_ID, months);
-  await ensureNumberColumnsExist(notion, env.PARENT_BUDGET_CAT_DS_ID, months);
+	if (nextCursor) {
+		session.cursor = nextCursor;
+		const nextState = serializeSession(session);
+		const msg = `Aggregated ${session.processedPages} pages (${session.totals.allMonths.size} months)`;
+		return buildSyncResult(session.syncID, msg, true, nextState);
+	}
 
-  await updateCategoriesBatch(notion, env.BUDGET_CAT_DS_ID, totals.budgetTotals, months);
-  await updateCategoriesBatch(notion, env.PARENT_BUDGET_CAT_DS_ID, totals.parentTotals, months);
-
-  const syncID = `syncTransactionRollups-${Date.now()}`;
-  return buildSyncResult(syncID, `Synced ${months.length} months: ${months.join(", ")}`, false);
+	const updatedCount = await finalizeCategoryRollups(notion, env, session.totals);
+	const months = Array.from(session.totals.allMonths).sort();
+	const summary = `Synced ${months.length} months (${updatedCount} categories updated)`;
+	return buildSyncResult(session.syncID, summary, false);
 }
 
 /**
@@ -48,38 +75,85 @@ export default async function SyncFunction(
  * @returns Configured RollupEnv.
  */
 function getSyncEnv(): RollupEnv {
-  const proc = (globalThis as any).process;
-  return {
-    FIN_TRANSACTIONS_DS_ID: proc.env.FIN_TRANSACTIONS_DS_ID!,
-    CATEGORY_MAP_DS_ID: proc.env.CATEGORY_MAP_DS_ID!,
-    BUDGET_CAT_DS_ID: proc.env.BUDGET_CAT_DS_ID!,
-    PARENT_BUDGET_CAT_DS_ID: proc.env.PARENT_BUDGET_CAT_DS_ID!,
-  };
+	const proc = (globalThis as any).process;
+	return {
+		FIN_TRANSACTIONS_DS_ID: proc.env.FIN_TRANSACTIONS_DS_ID!,
+		CATEGORY_MAP_DS_ID: proc.env.CATEGORY_MAP_DS_ID!,
+		BUDGET_CAT_DS_ID: proc.env.BUDGET_CAT_DS_ID!,
+		PARENT_BUDGET_CAT_DS_ID: proc.env.PARENT_BUDGET_CAT_DS_ID!,
+	};
 }
 
 /**
- * Aggregates all bank transactions into budget and parent category totals.
+ * Initializes a fresh rollup session or restores an in-progress session from serialized state.
  *
  * @param notion - Notion SDK client.
- * @param env - Data source IDs.
- * @param lookups - Category hierarchy maps.
- * @returns Aggregated totals and set of unique months.
+ * @param env - Configured RollupEnv.
+ * @param state - Optional serialized state from prior invocation.
+ * @returns ActiveRollupSession ready for batch aggregation.
  */
-async function aggregateAllTransactions(
-  notion: Client,
-  env: RollupEnv,
-  lookups: HierarchyLookups
-): Promise<RollupTotals> {
-  const budgetTotals = new Map<string, Map<string, number>>();
-  const parentTotals = new Map<string, Map<string, number>>();
-  const allMonths = new Set<string>();
+async function initOrResumeSession(
+	notion: Client,
+	env: RollupEnv,
+	state?: SerializedRollupState | null
+): Promise<ActiveRollupSession> {
+	if (state && state.cursor) {
+		return deserializeSession(state);
+	}
+	const lookups = await loadHierarchyLookups(notion, env);
+	return {
+		syncID: `syncTransactionRollups-${Date.now()}`,
+		processedPages: 0,
+		lookups,
+		totals: { budgetTotals: new Map(), parentTotals: new Map(), allMonths: new Set() },
+	};
+}
 
-  for await (const page of iteratePaginatedAPI(notion.dataSources.query, {
-    data_source_id: env.FIN_TRANSACTIONS_DS_ID,
-  })) {
-    accumulateTransaction(page, lookups, { budgetTotals, parentTotals, allMonths });
-  }
-  return { budgetTotals, parentTotals, allMonths };
+/**
+ * Queries up to PAGES_PER_EXECUTION pages of mapped transactions and accumulates amounts.
+ *
+ * @param notion - Notion SDK client.
+ * @param dsId - Transactions data source ID.
+ * @param session - Active rollup session state.
+ * @returns Next start_cursor if more pages remain, or null if complete.
+ */
+async function aggregatePageBatch(
+	notion: Client,
+	dsId: string,
+	session: ActiveRollupSession
+): Promise<string | null> {
+	let cursor: string | undefined = session.cursor;
+	for (let i = 0; i < PAGES_PER_EXECUTION; i++) {
+		const res = await queryTransactionPage(notion, dsId, cursor);
+		for (const page of res.results) {
+			accumulateTransaction(page, session.lookups, session.totals);
+		}
+		session.processedPages++;
+		if (!res.has_more || !res.next_cursor) return null;
+		cursor = res.next_cursor;
+	}
+	return cursor ?? null;
+}
+
+/**
+ * Executes a single deterministic page query for mapped transactions with minimal properties.
+ *
+ * @param notion - Notion SDK client.
+ * @param dsId - Transactions data source ID.
+ * @param cursor - Optional pagination start cursor.
+ * @returns Notion dataSource query response.
+ */
+function queryTransactionPage(notion: Client, dsId: string, cursor?: string) {
+	return withRetries(() =>
+		notion.dataSources.query({
+			data_source_id: dsId,
+			start_cursor: cursor,
+			page_size: 100,
+			filter_properties: TX_FILTER_PROPS,
+			filter: { property: TX_CATEGORY_MAP_PROP, relation: { is_not_empty: true } },
+			sorts: [{ timestamp: "created_time", direction: "ascending" }],
+		})
+	);
 }
 
 /**
@@ -87,89 +161,127 @@ async function aggregateAllTransactions(
  *
  * @param page - Transaction page object.
  * @param lookups - Hierarchy lookups.
- * @param totals - Mutable accumulator object.
+ * @param totals - RollupTotals accumulator object.
  */
 function accumulateTransaction(
-  page: any,
-  lookups: HierarchyLookups,
-  totals: RollupTotals
+	page: any,
+	lookups: HierarchyLookups,
+	totals: RollupTotals
 ): void {
-  const dateStr = page.properties?.Date?.date?.start;
-  const monthKey = formatMonthKey(dateStr);
-  const amount = page.properties?.Amount?.number;
-  if (!monthKey || amount === undefined || amount === null) return;
+	const monthKey = formatMonthKey(page.properties?.Date?.date?.start);
+	const amount = page.properties?.Amount?.number;
+	const mapId = page.properties?.[TX_CATEGORY_MAP_PROP]?.relation?.[0]?.id;
+	if (!monthKey || typeof amount !== "number" || !mapId) return;
 
-  const mapId = page.properties?.[TX_CATEGORY_MAP_PROP]?.relation?.[0]?.id;
-  const budgetId = mapId ? lookups.mapToBudget.get(mapId) : undefined;
-  const parentId = budgetId ? lookups.budgetToParent.get(budgetId) : undefined;
-
-  totals.allMonths.add(monthKey);
-  if (budgetId) addAmountToMap(totals.budgetTotals, budgetId, monthKey, amount);
-  if (parentId) addAmountToMap(totals.parentTotals, parentId, monthKey, amount);
+	const budgetId = lookups.mapToBudget.get(mapId);
+	const parentId = budgetId ? lookups.budgetToParent.get(budgetId) : undefined;
+	totals.allMonths.add(monthKey);
+	if (budgetId) addRoundedAmount(totals.budgetTotals, budgetId, monthKey, amount);
+	if (parentId) addRoundedAmount(totals.parentTotals, parentId, monthKey, amount);
 }
 
 /**
- * Adds an amount to a nested category-month map.
- *
- * @param targetMap - Map of category ID to month amounts.
- * @param catId - Target category ID.
- * @param monthKey - Formatted YYYY-MM key.
- * @param amount - Number amount to add.
- */
-function addAmountToMap(
-  targetMap: Map<string, Map<string, number>>,
-  catId: string,
-  monthKey: string,
-  amount: number
-): void {
-  const monthMap = targetMap.get(catId) ?? new Map<string, number>();
-  const currentVal = monthMap.get(monthKey) ?? 0;
-  monthMap.set(monthKey, Math.round((currentVal + amount) * 100) / 100);
-  targetMap.set(catId, monthMap);
-}
-
-/**
- * Updates all records in a category data source with their monthly totals.
+ * Ensures month columns exist and applies diff-checked updates to Budget and Parent Categories.
  *
  * @param notion - Notion SDK client.
- * @param dsId - Target data source ID.
- * @param totalsMap - Map of category ID to month amounts.
- * @param months - Array of all active months.
+ * @param env - Configured RollupEnv.
+ * @param totals - Completed RollupTotals.
+ * @returns Total number of category and parent pages updated.
  */
-async function updateCategoriesBatch(
-  notion: Client,
-  dsId: string,
-  totalsMap: Map<string, Map<string, number>>,
-  months: string[]
-): Promise<void> {
-  for await (const page of iteratePaginatedAPI(notion.dataSources.query, {
-    data_source_id: dsId,
-  })) {
-    const pageMonths = totalsMap.get(page.id);
-    const properties = buildMonthlyProperties(pageMonths, months);
-    if (Object.keys(properties).length === 0) continue;
+async function finalizeCategoryRollups(
+	notion: Client,
+	env: RollupEnv,
+	totals: RollupTotals
+): Promise<number> {
+	const columns = Array.from(totals.allMonths).sort();
+	await ensureNumberColumnsExist(notion, env.BUDGET_CAT_DS_ID, columns);
+	await ensureNumberColumnsExist(notion, env.PARENT_BUDGET_CAT_DS_ID, columns);
 
-    await withRetries(() =>
-      notion.pages.update({ page_id: page.id, properties })
-    );
-  }
+	const bUpdated = await updateChangedCategoryTotals({
+		notion,
+		dsId: env.BUDGET_CAT_DS_ID,
+		totalsMap: totals.budgetTotals,
+		columns,
+	});
+	const pUpdated = await updateChangedCategoryTotals({
+		notion,
+		dsId: env.PARENT_BUDGET_CAT_DS_ID,
+		totalsMap: totals.parentTotals,
+		columns,
+	});
+	return bUpdated + pUpdated;
 }
 
 /**
- * Builds the property update payload for a category record.
+ * Converts a nested Map into a plain JSON-serializable record.
  *
- * @param pageMonths - Map of month values for this page.
- * @param allMonths - Array of all month keys.
- * @returns Property payload with numbers in USD format.
+ * @param map - Nested Map of category totals.
+ * @returns Plain nested object.
  */
-function buildMonthlyProperties(
-  pageMonths: Map<string, number> | undefined,
-  allMonths: string[]
-): Record<string, any> {
-  const properties: Record<string, any> = {};
-  for (const month of allMonths) {
-    const val = pageMonths?.get(month) ?? 0;
-    properties[month] = { number: val };
-  }
-  return properties;
+function serializeNestedMap(
+	map: Map<string, Map<string, number>>
+): Record<string, Record<string, number>> {
+	const out: Record<string, Record<string, number>> = {};
+	for (const [k, inner] of map.entries()) {
+		out[k] = Object.fromEntries(inner.entries());
+	}
+	return out;
+}
+
+/**
+ * Restores a nested Map from a plain JSON-serialized record.
+ *
+ * @param rec - Plain nested object.
+ * @returns Restored nested Map.
+ */
+function deserializeNestedMap(
+	rec: Record<string, Record<string, number>>
+): Map<string, Map<string, number>> {
+	const out = new Map<string, Map<string, number>>();
+	for (const [k, inner] of Object.entries(rec ?? {})) {
+		out.set(k, new Map(Object.entries(inner)));
+	}
+	return out;
+}
+
+/**
+ * Serializes an ActiveRollupSession for Notion Workers nextState persistence.
+ *
+ * @param session - Active rollup session.
+ * @returns JSON-serializable state object.
+ */
+function serializeSession(session: ActiveRollupSession): SerializedRollupState {
+	return {
+		syncID: session.syncID,
+		cursor: session.cursor!,
+		processedPages: session.processedPages,
+		budgetTotals: serializeNestedMap(session.totals.budgetTotals),
+		parentTotals: serializeNestedMap(session.totals.parentTotals),
+		allMonths: Array.from(session.totals.allMonths),
+		mapToBudget: Object.fromEntries(session.lookups.mapToBudget.entries()),
+		budgetToParent: Object.fromEntries(session.lookups.budgetToParent.entries()),
+	};
+}
+
+/**
+ * Deserializes a SerializedRollupState back into an ActiveRollupSession.
+ *
+ * @param state - Serialized rollup state from prior invocation.
+ * @returns Restored ActiveRollupSession.
+ */
+function deserializeSession(state: SerializedRollupState): ActiveRollupSession {
+	return {
+		syncID: state.syncID,
+		cursor: state.cursor,
+		processedPages: state.processedPages,
+		totals: {
+			budgetTotals: deserializeNestedMap(state.budgetTotals),
+			parentTotals: deserializeNestedMap(state.parentTotals),
+			allMonths: new Set(state.allMonths),
+		},
+		lookups: {
+			mapToBudget: new Map(Object.entries(state.mapToBudget ?? {})),
+			budgetToParent: new Map(Object.entries(state.budgetToParent ?? {})),
+		},
+	};
 }

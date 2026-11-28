@@ -5,7 +5,7 @@
 - **Type**: Notion Worker Sync (`worker.sync`)
 - **Schedule**: `"6h"` (Runs every 6 hours)
 - **Target Managed Database**: Shared `syncs` status database (`Sync ID` primary key)
-- **Summary**: Dynamically ensures monthly USD number columns (`YYYY-MM`) exist on the **Budget Categories** (`BUDGET_CAT_DS_ID`) and **Parent Budget Categories** (`PARENT_BUDGET_CAT_DS_ID`) data sources, aggregates transaction amounts across all records in **Bank, Savings, & Credit Transactions** (`FIN_TRANSACTIONS_DS_ID`), and writes the monthly period totals to every Budget Category and Parent Budget Category page.
+- **Summary**: Paginates through mapped records in **Bank, Savings, & Credit Transactions** (`FIN_TRANSACTIONS_DS_ID`) in deterministic 15-page (`1,500`-record) batches across sync cycle invocations using `nextState`, dynamically ensures `YYYY-MM` USD number columns exist on **Budget Categories** (`BUDGET_CAT_DS_ID`) and **Parent Budget Categories** (`PARENT_BUDGET_CAT_DS_ID`), and performs diff-checked updates so only category pages whose monthly totals actually changed are written.
 
 ---
 
@@ -13,41 +13,49 @@
 ### Data Sources & Environment Variables
 | Environment Variable | Role | Key Properties Read / Written |
 | :--- | :--- | :--- |
-| `FIN_TRANSACTIONS_DS_ID` | Source transactions database | Reads `Date` (date), `Amount` (number), `Budget Line` (relation to Category Mapping) |
-| `CATEGORY_MAP_DS_ID` | Financial Category mapping table | Reads `Budget Categories` (relation to Budget Categories) |
-| `BUDGET_CAT_DS_ID` | Budget Categories rollup target | Reads `Parent Category` (relation); Dynamically creates & writes `YYYY-MM` (number, dollar) |
-| `PARENT_BUDGET_CAT_DS_ID` | Parent Budget Categories rollup target | Dynamically creates & writes `YYYY-MM` (number, dollar) |
+| `FIN_TRANSACTIONS_DS_ID` | Source transactions database | Filtered by `Budget Line` (`is_not_empty`), sorted by `created_time` ascending; reads only `Date`, `Amount`, and `Budget Line` via `filter_properties` |
+| `CATEGORY_MAP_DS_ID` | Financial Category mapping table | Reads `Budget Categories` (relation to Budget Categories) once on cycle initialization |
+| `BUDGET_CAT_DS_ID` | Budget Categories rollup target | Reads `Parent Category` (relation) and existing `YYYY-MM` numbers; creates missing `YYYY-MM` columns and updates changed totals |
+| `PARENT_BUDGET_CAT_DS_ID` | Parent Budget Categories rollup target | Reads existing `YYYY-MM` numbers; creates missing `YYYY-MM` columns and updates changed totals |
 
 ### External & Shared Dependencies
-- `@notionhq/client`: Notion API client (`Client`, `iteratePaginatedAPI`).
+- `@notionhq/client`: Notion API client (`Client`).
 - `src/utils/rollup.ts`:
+  - `TX_CATEGORY_MAP_PROP`: Shared constant (`"Budget Line"`).
   - `formatMonthKey(dateStr)`: Extracts `YYYY-MM` from an ISO date string.
+  - `addRoundedAmount(targetMap, catId, colKey, amount)`: Accumulates 2-decimal rounded currency amounts into nested maps.
   - `loadHierarchyLookups(notion, env)`: Builds in-memory lookup maps (`mapToBudget` and `budgetToParent`).
   - `ensureNumberColumnsExist(notion, dsId, columns)`: Verifies and patches missing `YYYY-MM` dollar number columns onto a data source.
+  - `updateChangedCategoryTotals({ notion, dsId, totalsMap, columns })` & `buildChangedNumberProperties(page, pageTotals, columns)`: Diff-checks existing page property values against calculated totals and updates only modified pages/columns.
 - `src/utils/retry.ts`: `withRetries(fn, tries)` exponential backoff wrapper.
-- `src/utils/syncResult.ts`: `buildSyncResult(syncID, state, hasMore)` status record builder.
+- `src/utils/syncResult.ts`: `buildSyncResult(syncID, state, hasMore, nextState)` status record builder with multi-step `nextState` support.
 
 ---
 
-## 3. Specific Technical Design (Current Baseline)
+## 3. Specific Technical Design
 
-### Execution Flow & Methods
+### Multi-Step Pagination & Diff-Check Execution Flow
 1. **`SyncFunction(state, { notion })`** ([function.ts](./function.ts)):
    - Entrypoint registered in [definition.ts](./definition.ts) and exposed via [index.ts](./index.ts).
-   - Calls `getSyncEnv()` to read data source IDs from `process.env`.
-   - Calls `loadHierarchyLookups(notion, env)` to resolve `CATEGORY_MAP_DS_ID -> BUDGET_CAT_DS_ID -> PARENT_BUDGET_CAT_DS_ID`.
-   - Calls `aggregateAllTransactions(notion, env, lookups)` to iterate through all pages in `FIN_TRANSACTIONS_DS_ID` using `iteratePaginatedAPI`.
-   - Calls `ensureNumberColumnsExist` on both `BUDGET_CAT_DS_ID` and `PARENT_BUDGET_CAT_DS_ID` for all discovered `YYYY-MM` keys.
-   - Calls `updateCategoriesBatch` for `BUDGET_CAT_DS_ID` and `PARENT_BUDGET_CAT_DS_ID`.
-   - Returns `buildSyncResult(syncID, summary, false)`.
-2. **`aggregateAllTransactions(notion, env, lookups)`**:
-   - Queries every transaction page in `FIN_TRANSACTIONS_DS_ID` in a single execution and delegates each page to `accumulateTransaction`.
-3. **`accumulateTransaction(page, lookups, totals)`**:
-   - Reads `Date`, `Amount`, and `Budget Line` (`TX_CATEGORY_MAP_PROP`) relation ID.
-   - Resolves `budgetId` via `lookups.mapToBudget` and `parentId` via `lookups.budgetToParent`.
-   - Calls `addAmountToMap` to accumulate rounded dollar amounts into `budgetTotals` and `parentTotals`.
-4. **`updateCategoriesBatch(notion, dsId, totalsMap, months)` & `buildMonthlyProperties(pageMonths, allMonths)`**:
-   - Queries all pages in the target category data source and calls `notion.pages.update` on every page with all `months` keys set to `{ number: val }`.
+   - Calls `initOrResumeSession(notion, env, state)`:
+     - On Step 1 (`!state?.cursor`), loads `HierarchyLookups` from `CATEGORY_MAP_DS_ID` and `BUDGET_CAT_DS_ID` and initializes an empty `ActiveRollupSession`.
+     - On subsequent steps (`state?.cursor`), deserializes `SerializedRollupState` (including cached `lookups` and running `totals`) without re-querying the mapping tables.
+   - Calls `aggregatePageBatch(notion, env.FIN_TRANSACTIONS_DS_ID, session)` to process up to `PAGES_PER_EXECUTION` (`15` pages = `1,500` records) using `queryTransactionPage`.
+   - **Intermediate Step (`nextCursor !== null`)**:
+     - Serializes the session into `SerializedRollupState` via `serializeSession` and returns `buildSyncResult(syncID, msg, true, nextState)` so the Notion Worker runtime immediately invokes the next step in the sync cycle.
+   - **Final Step (`nextCursor === null`)**:
+     - Calls `finalizeCategoryRollups(notion, env, session.totals)` which ensures all discovered `YYYY-MM` columns exist and calls `updateChangedCategoryTotals` on both `BUDGET_CAT_DS_ID` and `PARENT_BUDGET_CAT_DS_ID`.
+     - Returns `buildSyncResult(syncID, summary, false)`.
+2. **`queryTransactionPage(notion, dsId, cursor)`**:
+   - Queries `FIN_TRANSACTIONS_DS_ID` with:
+     - `page_size: 100`
+     - `start_cursor: cursor`
+     - `filter_properties: ["Date", "Amount", "Budget Line"]` (minimizes payload size and latency)
+     - `filter: { property: "Budget Line", relation: { is_not_empty: true } }`
+     - `sorts: [{ timestamp: "created_time", direction: "ascending" }]` (guarantees deterministic keyset pagination across invocations)
+3. **`updateChangedCategoryTotals` & `buildChangedNumberProperties`** ([src/utils/rollup.ts](../../../utils/rollup.ts)):
+   - Compares each calculated `YYYY-MM` total with `page.properties?.[col]?.number` already returned when querying the category data source.
+   - Emits `notion.pages.update` **only** when at least one month's value differs, eliminating redundant API writes and preventing `429 rate_limited` errors.
 
 ---
 
@@ -59,7 +67,8 @@ flowchart TD
     subgraph Worker["Notion Worker: syncTransactionRollups"]
         Def["SyncDefinition (definition.ts)"]
         Fn["SyncFunction (function.ts)"]
-        RollupUtil["Rollup Utilities (src/utils/rollup.ts)"]
+        StateSer["Session Serializer\n(serializeSession / deserializeSession)"]
+        RollupUtil["Rollup Utilities (src/utils/rollup.ts)\n- loadHierarchyLookups\n- ensureNumberColumnsExist\n- updateChangedCategoryTotals\n- buildChangedNumberProperties"]
         RetryUtil["Retry Utility (src/utils/retry.ts)"]
         SyncRes["SyncResult Builder (src/utils/syncResult.ts)"]
     end
@@ -73,16 +82,15 @@ flowchart TD
     end
 
     Def --> Fn
+    Fn --> StateSer
     Fn --> RollupUtil
     Fn --> RetryUtil
     Fn --> SyncRes
-    RollupUtil -->|"Query mappings & parents"| MapDS
-    RollupUtil -->|"Query parents & patch YYYY-MM cols"| BudgetDS
-    RollupUtil -->|"Patch YYYY-MM cols"| ParentDS
-    Fn -->|"Query all transactions"| TxDS
-    Fn -->|"Update all YYYY-MM totals"| BudgetDS
-    Fn -->|"Update all YYYY-MM totals"| ParentDS
-    SyncRes -->|"Upsert sync status"| SyncsDB
+    RollupUtil -->|"Step 1: Query mappings"| MapDS
+    RollupUtil -->|"Step 1: Query parents\nFinal Step: Patch cols & diff-update"| BudgetDS
+    RollupUtil -->|"Final Step: Patch cols & diff-update"| ParentDS
+    Fn -->|"15 pages/step (created_time ASC,\nfilter_properties)"| TxDS
+    SyncRes -->|"Upsert sync progress & nextState"| SyncsDB
 ```
 
 ### Sequence Diagram
@@ -94,36 +102,39 @@ sequenceDiagram
     participant Util as rollup.ts
     participant Notion as Notion API
 
-    Runtime->>Sync: execute(state, { notion })
+    Note over Runtime,Notion: Step 1 (state == undefined)
+    Runtime->>Sync: execute(undefined, { notion })
     Sync->>Util: loadHierarchyLookups(notion, env)
     Util->>Notion: dataSources.query(CATEGORY_MAP_DS_ID)
-    Notion-->>Util: Mapping pages
     Util->>Notion: dataSources.query(BUDGET_CAT_DS_ID)
-    Notion-->>Util: Budget Category pages
     Util-->>Sync: HierarchyLookups { mapToBudget, budgetToParent }
 
-    loop iteratePaginatedAPI over all transactions
-        Sync->>Notion: dataSources.query(FIN_TRANSACTIONS_DS_ID)
-        Notion-->>Sync: Page batch (100 rows)
-        Sync->>Sync: accumulateTransaction(page, lookups, totals)
+    loop Up to 15 pages (1,500 mapped transactions)
+        Sync->>Notion: dataSources.query(FIN_TRANSACTIONS_DS_ID, start_cursor, filter_properties, sorts: created_time ASC)
+        Notion-->>Sync: 100 transactions + next_cursor
+        Sync->>Util: addRoundedAmount(totals, catId, monthKey, amount)
     end
 
-    Sync->>Util: ensureNumberColumnsExist(BUDGET_CAT_DS_ID, months)
-    Util->>Notion: GET & PATCH data_sources/{BUDGET_CAT_DS_ID}
-    Sync->>Util: ensureNumberColumnsExist(PARENT_BUDGET_CAT_DS_ID, months)
-    Util->>Notion: GET & PATCH data_sources/{PARENT_BUDGET_CAT_DS_ID}
-
-    Sync->>Notion: dataSources.query(BUDGET_CAT_DS_ID)
-    loop Every Budget Category page
-        Sync->>Notion: pages.update(page.id, all months)
+    alt More transaction pages remain (has_more == true)
+        Sync->>Sync: serializeSession(session)
+        Sync-->>Runtime: buildSyncResult(syncID, "Aggregated N pages", hasMore: true, nextState)
+        Runtime->>Sync: execute(nextState, { notion })
+        Sync->>Sync: deserializeSession(nextState)
+    else All transaction pages aggregated (has_more == false)
+        Sync->>Util: ensureNumberColumnsExist(BUDGET_CAT_DS_ID, columns)
+        Sync->>Util: ensureNumberColumnsExist(PARENT_BUDGET_CAT_DS_ID, columns)
+        Sync->>Util: updateChangedCategoryTotals(BUDGET_CAT_DS_ID)
+        Util->>Notion: dataSources.query(BUDGET_CAT_DS_ID)
+        opt Only for pages where buildChangedNumberProperties != empty
+            Util->>Notion: pages.update(page.id, changedProperties)
+        end
+        Sync->>Util: updateChangedCategoryTotals(PARENT_BUDGET_CAT_DS_ID)
+        Util->>Notion: dataSources.query(PARENT_BUDGET_CAT_DS_ID)
+        opt Only for pages where buildChangedNumberProperties != empty
+            Util->>Notion: pages.update(page.id, changedProperties)
+        end
+        Sync-->>Runtime: buildSyncResult(syncID, summary, hasMore: false)
     end
-
-    Sync->>Notion: dataSources.query(PARENT_BUDGET_CAT_DS_ID)
-    loop Every Parent Category page
-        Sync->>Notion: pages.update(page.id, all months)
-    end
-
-    Sync-->>Runtime: buildSyncResult(syncID, summary, hasMore: false)
 ```
 
 ### Class & Data Model Diagram
@@ -156,18 +167,50 @@ classDiagram
         +Set~string~ allMonths
     }
 
+    class SerializedRollupState {
+        +string syncID
+        +string cursor
+        +number processedPages
+        +Record~string, Record~string, number~~ budgetTotals
+        +Record~string, Record~string, number~~ parentTotals
+        +string[] allMonths
+        +Record~string, string~ mapToBudget
+        +Record~string, string~ budgetToParent
+    }
+
+    class ActiveRollupSession {
+        +string syncID
+        +string cursor
+        +number processedPages
+        +RollupTotals totals
+        +HierarchyLookups lookups
+    }
+
+    class RollupUtils {
+        +formatMonthKey(dateStr) string
+        +addRoundedAmount(targetMap, catId, colKey, amount) void
+        +ensureNumberColumnsExist(notion, dsId, columns) Promise~void~
+        +buildChangedNumberProperties(page, pageTotals, columns) Record
+        +updateChangedCategoryTotals(input) Promise~number~
+        +loadHierarchyLookups(notion, env) Promise~HierarchyLookups~
+    }
+
     class SyncTransactionRollupsModule {
         +SyncFunction(state, context) Promise~any~
         -getSyncEnv() RollupEnv
-        -aggregateAllTransactions(notion, env, lookups) Promise~RollupTotals~
+        -initOrResumeSession(notion, env, state) Promise~ActiveRollupSession~
+        -aggregatePageBatch(notion, dsId, session) Promise~string~
+        -queryTransactionPage(notion, dsId, cursor) Promise~QueryResponse~
         -accumulateTransaction(page, lookups, totals) void
-        -addAmountToMap(targetMap, catId, monthKey, amount) void
-        -updateCategoriesBatch(notion, dsId, totalsMap, months) Promise~void~
-        -buildMonthlyProperties(pageMonths, allMonths) Record~string, any~
+        -finalizeCategoryRollups(notion, env, totals) Promise~number~
+        -serializeSession(session) SerializedRollupState
+        -deserializeSession(state) ActiveRollupSession
     }
 
     SyncDefinition --> SyncTransactionRollupsModule : invokes
-    SyncTransactionRollupsModule ..> RollupEnv : uses
-    SyncTransactionRollupsModule ..> HierarchyLookups : uses
-    SyncTransactionRollupsModule ..> RollupTotals : aggregates
+    SyncTransactionRollupsModule --> RollupUtils : delegates diff updates & lookups
+    SyncTransactionRollupsModule ..> ActiveRollupSession : manages
+    ActiveRollupSession *-- RollupTotals
+    ActiveRollupSession *-- HierarchyLookups
+    SyncTransactionRollupsModule ..> SerializedRollupState : persists via nextState
 ```
