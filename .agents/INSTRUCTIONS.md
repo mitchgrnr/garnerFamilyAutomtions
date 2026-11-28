@@ -491,6 +491,8 @@ ntn workers sync state reset <key>
 ## Coding Style & Naming Conventions
 - TypeScript with `strict` enabled; keep types explicit when shaping I/O.
 - Use tabs for indentation; capability keys in lowerCamelCase.
+- Follow the **TSDoc** standard (`https://tsdoc.org/`) for code-level documentation to power IDE IntelliSense across all functions, constants, interfaces, type aliases, and individual interface properties.
+- Document the business logic, Notion schema relationship, and architectural role (using `@remarks`, `@see`, and `{@link}` to connect to the capability's `README.md` and Mermaid diagrams) rather than restating types or variable names.
 
 ## Testing Guidelines
 - No test runner configured; validate with `npm run check` and end-to-end testing via `ntn workers exec`.

@@ -10,17 +10,60 @@ import {
 	withRetries,
 } from "../../../utils";
 
+/**
+ * In-memory accumulator of monthly budgeted dollar amounts (`YYYY-MM Budget` columns)
+ * rolled up from granular **Budget Lines** (`BUDGET_LINES_DS_ID`) into category and parent totals.
+ *
+ * @remarks
+ * Corresponds to `BudgetTotals` in the `syncBudgetLines` Class Diagram (`./README.md`).
+ * Populated by {@link aggregateBudgetLines} and consumed by {@link writeChangedBudgetTotals}.
+ */
 interface BudgetTotals {
+	/**
+	 * Maps each **Budget Category** page ID (`BUDGET_CAT_DS_ID`) to an inner map of
+	 * `YYYY-MM Budget` column names and their summed 2-decimal USD budget allocations.
+	 */
 	budgetCatTotals: Map<string, Map<string, number>>;
+	/**
+	 * Maps each **Parent Budget Category** page ID (`PARENT_BUDGET_CAT_DS_ID`) to an inner map of
+	 * `YYYY-MM Budget` column names and their rolled-up 2-decimal USD budget allocations.
+	 */
 	parentCatTotals: Map<string, Map<string, number>>;
 }
 
 /**
- * Main execute handler for budget lines sync worker.
+ * Context passed to {@link accumulateLineColumns} for a single **Budget Line** item,
+ * binding its resolved upstream category IDs to the shared {@link BudgetTotals} accumulator.
+ */
+interface LineAccumulationContext {
+	/**
+	 * Target **Budget Category** page ID (`BUDGET_CAT_DS_ID`) linked on the budget line item.
+	 */
+	budgetId: string;
+	/**
+	 * Resolved **Parent Budget Category** page ID (`PARENT_BUDGET_CAT_DS_ID`), if the budget
+	 * category is linked to a parent category.
+	 */
+	parentId?: string;
+	/**
+	 * Shared accumulator maps updated with the line item's monthly budget numbers.
+	 */
+	totals: BudgetTotals;
+}
+
+/**
+ * Main execute handler for the `syncBudgetLines` Notion Worker sync capability.
  *
- * @param state - Notion worker state.
- * @param context - Execution context with Notion client.
- * @returns Sync result object for managed database.
+ * @remarks
+ * Executes the workflow shown in the `syncBudgetLines` Sequence Diagram (`./README.md`):
+ * 1. Discovers all `YYYY-MM Budget` columns on `BUDGET_LINES_DS_ID`.
+ * 2. Ensures those columns exist on `BUDGET_CAT_DS_ID` and `PARENT_BUDGET_CAT_DS_ID`.
+ * 3. Aggregates line-item budget amounts across the category hierarchy.
+ * 4. Diff-updates only changed category pages via {@link updateChangedCategoryTotals}.
+ *
+ * @param state - Notion worker state (unused as `BUDGET_LINES_DS_ID` fits in a single pass).
+ * @param context - Execution context providing the authenticated Notion SDK `Client`.
+ * @returns Sync capability result object for the managed `syncs` status database.
  */
 export default async function SyncFunction(
 	state: any,
@@ -44,9 +87,9 @@ export default async function SyncFunction(
 }
 
 /**
- * Reads required environment variables.
+ * Reads required data source IDs for budget line rollups from `process.env`.
  *
- * @returns RollupEnv configuration object.
+ * @returns Populated {@link RollupEnv} including `BUDGET_LINES_DS_ID`.
  */
 function getBudgetLinesEnv(): RollupEnv {
 	const proc = (globalThis as any).process;
@@ -60,11 +103,12 @@ function getBudgetLinesEnv(): RollupEnv {
 }
 
 /**
- * Discovers monthly budget columns (matching "YYYY-MM Budget") in the Budget Lines data source.
+ * Inspects the schema of **Budget Lines** (`BUDGET_LINES_DS_ID`) and returns all property
+ * names matching the monthly budget pattern `YYYY-MM Budget` in chronological order.
  *
- * @param notion - Notion SDK Client.
- * @param dsId - Budget Lines data source ID.
- * @returns Sorted array of monthly budget column names.
+ * @param notion - Authenticated Notion SDK Client.
+ * @param dsId - Data Source ID for **Budget Lines** (`BUDGET_LINES_DS_ID`).
+ * @returns Sorted array of discovered `YYYY-MM Budget` column names.
  */
 async function discoverBudgetColumns(notion: Client, dsId: string): Promise<string[]> {
 	const ds = (await withRetries(() =>
@@ -75,13 +119,14 @@ async function discoverBudgetColumns(notion: Client, dsId: string): Promise<stri
 }
 
 /**
- * Aggregates all budget line item amounts into category and parent totals.
+ * Queries all rows in **Budget Lines** (`BUDGET_LINES_DS_ID`) and sums their monthly
+ * budget allocations into **Budget Category** and **Parent Budget Category** totals.
  *
- * @param notion - Notion SDK Client.
- * @param dsId - Budget Lines data source ID.
- * @param lookups - Category hierarchy maps.
- * @param budgetCols - Discovered monthly budget column names.
- * @returns Aggregated BudgetTotals.
+ * @param notion - Authenticated Notion SDK Client.
+ * @param dsId - Data Source ID for **Budget Lines** (`BUDGET_LINES_DS_ID`).
+ * @param lookups - Preloaded {@link HierarchyLookups} resolving `Budget Category -> Parent Category`.
+ * @param budgetCols - Active `YYYY-MM Budget` column names discovered on the data source.
+ * @returns Populated {@link BudgetTotals} across all budget line items.
  */
 async function aggregateBudgetLines(
 	notion: Client,
@@ -104,16 +149,17 @@ async function aggregateBudgetLines(
 }
 
 /**
- * Accumulates amounts across monthly columns for a single line item.
+ * Iterates through all discovered `YYYY-MM Budget` columns on a single **Budget Line** page
+ * and adds each column's dollar allocation to its linked Budget Category and Parent Category.
  *
- * @param page - Budget Line page object.
- * @param cols - Monthly budget column names.
- * @param ctx - Target category IDs and accumulator maps.
+ * @param page - Notion page object from `BUDGET_LINES_DS_ID`.
+ * @param cols - Array of `YYYY-MM Budget` column names to extract.
+ * @param ctx - {@link LineAccumulationContext} holding the target category IDs and accumulator maps.
  */
 function accumulateLineColumns(
 	page: any,
 	cols: string[],
-	ctx: { budgetId: string; parentId?: string; totals: BudgetTotals }
+	ctx: LineAccumulationContext
 ): void {
 	for (const col of cols) {
 		const amt = page.properties?.[col]?.number ?? 0;
@@ -123,13 +169,15 @@ function accumulateLineColumns(
 }
 
 /**
- * Writes changed budget totals to Budget Categories and Parent Budget Categories using shared diff utility.
+ * Synchronizes aggregated `YYYY-MM Budget` totals to **Budget Categories** and
+ * **Parent Budget Categories**, updating only pages whose budget numbers changed.
  *
- * @param notion - Notion SDK Client.
- * @param env - Configured RollupEnv.
- * @param totals - Aggregated BudgetTotals.
- * @param columns - Monthly budget column names.
- * @returns Total number of category pages updated.
+ * @see {@link updateChangedCategoryTotals}
+ * @param notion - Authenticated Notion SDK Client.
+ * @param env - Configured {@link RollupEnv} data source IDs.
+ * @param totals - Aggregated {@link BudgetTotals} from all budget line items.
+ * @param columns - Monthly `YYYY-MM Budget` column names to synchronize.
+ * @returns Total number of Budget Category and Parent Budget Category pages updated.
  */
 async function writeChangedBudgetTotals(
 	notion: Client,

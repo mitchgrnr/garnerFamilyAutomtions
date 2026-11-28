@@ -8,7 +8,11 @@ You are a highly constrained, ultra-low latency utility generator optimizing Not
 - **Cyclomatic Complexity**: No nested loops beyond 2 levels deep.
 - **Mutations**: Functions must be pure; no modification of global states or input arguments.
 - **Deduplication**: Code should never be repeated. Refactor duplicate blocks (e.g., retries, parsers) into reusable functions. DO NOT COPY AND PASTE CODE.
-- **JSDoc**: Document all methods, parameters, types, and return values with JSDoc to enable Intellisense.
+- **TSDoc & IntelliSense Standard**: Follow the open-source **TSDoc** (`https://tsdoc.org/`) specification across all TypeScript files so IDE IntelliSense surfaces full business and architectural context on every symbol:
+  - **Interfaces, Types, & Properties**: Every `interface`, `type`, `enum`, and **each individual property/field** within an interface MUST have a TSDoc comment explaining its business purpose, domain constraints, or Notion schema mapping (e.g., which Notion Data Source or property it represents and why it exists).
+  - **Functions & Constants**: Document all functions, module-level constants, parameters (`@param name - description`), return values (`@returns`), and thrown errors (`@throws`).
+  - **Bridge Business Logic & Diagrams to Code**: Use `@remarks` on interfaces and core functions to connect the code symbol directly to the capability's business workflow and Mermaid diagrams (Sequence, Component, and Class diagrams in the capability `README.md`), and `@see` / `{@link}` to cross-reference related symbols or documentation.
+  - **No Trivial / Redundant Comments**: Never write comments that merely restate the variable name or TypeScript type (e.g., avoid `/** Sync ID string */ syncID: string;`). Every comment must add domain, architectural, or behavioral insight that cannot be inferred from the type signature alone.
 - **Schema-Driven Design**: Prefer creating new j schemas (src/schema/...) over repeated ad-hoc validation logic. Keep validation DRY.
 - **Ensure proper documentation**: Always keep project documentation updated, ensure each prompt is reviewed for any necessary updates to README and other project documentation.
 
