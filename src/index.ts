@@ -11,6 +11,9 @@ import { SyncOnDemandTasks } from "./worker-definitions/syncs/syncOnDemandTasks"
 import { SyncTransactionRollups } from "./worker-definitions/syncs/syncTransactionRollups";
 import { SyncBudgetLines } from "./worker-definitions/syncs/syncBudgetLines";
 import { TimecardActionWebHook } from "./worker-definitions/webhooks/timecardAction";
+import { TimecardPunchInWebHook } from "./worker-definitions/webhooks/timecardPunchIn";
+import { TimecardSwitchTaskWebHook } from "./worker-definitions/webhooks/timecardSwitchTask";
+import { TimecardPunchOutWebHook } from "./worker-definitions/webhooks/timecardPunchOut";
 import { ManageTimecardTool } from "./worker-definitions/tools/manageTimecard";
 import { SyncCentralTasks } from "./worker-definitions/syncs/syncCentralTasks";
 
@@ -19,50 +22,59 @@ export default worker;
 
 const process = (globalThis as any).process;
 
+/**
+ * Creates a reusable webhook execute handler for a webhook definition.
+ * @param def Webhook definition object.
+ * @returns Webhook execute function.
+ */
+function createWebhookHandler(def: any): (events: any[], context: { notion: any }) => Promise<void> {
+	return async (events, { notion }) => {
+		for (const event of events) {
+			try {
+				const payload = def.expectedPayload.fromBody(event.body);
+				await def.webHookFunction({ payload }, { notion }, { process });
+			} catch (error) {
+				console.error(`Error processing ${def.name} webhook:`, error);
+			}
+		}
+	};
+}
+
 // Webhooks
 worker.webhook(FinTxCreateWebHook.name, {
-  title: FinTxCreateWebHook.title,
-  description: FinTxCreateWebHook.description,
-  execute: async (events, { notion }) => {
-    for (const event of events) {
-      try {
-        const payload = FinTxCreateWebHook.expectedPayload.fromBody(event.body);
-        await FinTxCreateWebHook.webHookFunction({ payload }, { notion }, { process });
-      } catch (error) {
-        console.error("Error processing finTxCreate webhook:", error);
-      }
-    }
-  },
+	title: FinTxCreateWebHook.title,
+	description: FinTxCreateWebHook.description,
+	execute: createWebhookHandler(FinTxCreateWebHook),
 });
 
 worker.webhook(FinTxUpdateWebHook.name, {
-  title: FinTxUpdateWebHook.title,
-  description: FinTxUpdateWebHook.description,
-  execute: async (events, { notion }) => {
-    for (const event of events) {
-      try {
-        const payload = FinTxUpdateWebHook.expectedPayload.fromBody(event.body);
-        await FinTxUpdateWebHook.webHookFunction({ payload }, { notion }, { process });
-      } catch (error) {
-        console.error("Error processing finTxUpdate webhook:", error);
-      }
-    }
-  },
+	title: FinTxUpdateWebHook.title,
+	description: FinTxUpdateWebHook.description,
+	execute: createWebhookHandler(FinTxUpdateWebHook),
 });
 
 worker.webhook(TimecardActionWebHook.name, {
-  title: TimecardActionWebHook.title,
-  description: TimecardActionWebHook.description,
-  execute: async (events, { notion }) => {
-    for (const event of events) {
-      try {
-        const payload = TimecardActionWebHook.expectedPayload.fromBody(event.body);
-        await TimecardActionWebHook.webHookFunction({ payload }, { notion }, { process });
-      } catch (error) {
-        console.error("Error processing timecardAction webhook:", error);
-      }
-    }
-  },
+	title: TimecardActionWebHook.title,
+	description: TimecardActionWebHook.description,
+	execute: createWebhookHandler(TimecardActionWebHook),
+});
+
+worker.webhook(TimecardPunchInWebHook.name, {
+	title: TimecardPunchInWebHook.title,
+	description: TimecardPunchInWebHook.description,
+	execute: createWebhookHandler(TimecardPunchInWebHook),
+});
+
+worker.webhook(TimecardSwitchTaskWebHook.name, {
+	title: TimecardSwitchTaskWebHook.title,
+	description: TimecardSwitchTaskWebHook.description,
+	execute: createWebhookHandler(TimecardSwitchTaskWebHook),
+});
+
+worker.webhook(TimecardPunchOutWebHook.name, {
+	title: TimecardPunchOutWebHook.title,
+	description: TimecardPunchOutWebHook.description,
+	execute: createWebhookHandler(TimecardPunchOutWebHook),
 });
 
 // Tools

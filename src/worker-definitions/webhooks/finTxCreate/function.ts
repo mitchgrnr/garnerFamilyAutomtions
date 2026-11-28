@@ -1,6 +1,6 @@
 import { Payload } from "./payload";
 import { Client } from "@notionhq/client";
-import { withRetries } from "../../../utils";
+import { TX_CATEGORY_MAP_PROP, withRetries } from "../../../utils";
 
 interface WebhookEnv {
   CATEGORY_MAP_DS_ID: string;
@@ -92,7 +92,7 @@ async function updateTransactionCategoryRelation(notion: Client, pageId: string,
     notion.pages.update({
       page_id: pageId,
       properties: {
-        "🗺️ Financial Category mapping": { relation: [{ id: mappingPageId }] },
+        [TX_CATEGORY_MAP_PROP]: { relation: [{ id: mappingPageId }] },
       },
     })
   );

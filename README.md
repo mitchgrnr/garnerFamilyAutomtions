@@ -3,8 +3,8 @@
 This repository contains a deployed Notion Worker that automates personal finance budget mapping and metadata cleanup within Notion. 
 
 ## Deployed Capabilities
-- **SetTransactionCategoryMapping** (Tool): Matches up personal budget categories with imported financial transactions, callable by custom agents.
-- **syncTransactionCategories** (Sync): A manual backfill sync that relates imported transaction pages to their category mappings in the mapping database.
+- **SetTransactionCategoryMapping** (Tool): Matches up personal budget categories with imported financial transactions (`Budget Line` relation), callable by custom agents.
+- **syncTransactionCategories** (Sync): A manual backfill sync that relates imported transaction pages (`Budget Line` relation) to their category mappings in the mapping database.
 - **syncTransactionNames** (Sync): A manual backfill sync that constructs and sets the transaction page titles ("Name" property) using a formulaic concatenation of fields, resolving empty titles left by external syncing tools.
 - **syncWeeklyTasks** (Sync): Generates weekly recurring task instances in **The Diary** database from template configurations.
 - **syncMonthlyTasks** (Sync): Generates monthly recurring task instances in **The Diary** database, supporting days 1-31 and special "last day of month" checkboxes.
@@ -13,8 +13,11 @@ This repository contains a deployed Notion Worker that automates personal financ
 - **syncBudgetLines** (Sync): Aggregates monthly budget line item amounts from the **Budget Lines** data source (`YYYY-MM Budget` columns) and rolls them up to **Budget Categories** and **Parent Budget Categories**.
 - **FinTxCreateWebhook** (Webhook): A Notion Automation webhook triggered on page creation to automatically set category mappings.
 - **finTxUpdate** (Webhook): Triggered on transaction updates (e.g. category mapping changes). Recalculates affected `YYYY-MM` month-year columns for previous and new upstream Budget and Parent Categories, and updates the transaction's `Last Synced Category Mapping`.
-- **manageTimecard** (Tool): Automates punch-in, punch-out, and task switching with single-active-punch enforcement and default task priority resolution.
-- **timecardAction** (Webhook): Notion Automation webhook handler for interactive Punch In, Punch Out, and Switch Task actions.
+- **manageTimecard** (Tool): Automates punch-in, punch-out, and task switching with single-active-punch enforcement, `Open` timesheet validation, and default task priority resolution.
+- **timecardAction** (Webhook): General Notion Automation webhook handler for interactive Punch In, Punch Out, and Switch Task actions.
+- **timecardPunchIn** (Webhook): Dedicated Timesheet row button webhook that validates the Timesheet `Status` is `Open`, resolves `Active Task` (or `Timecard Defaults`), creates the `Punch` and `Task Punch`, sets `Clock Status` to `Clocked In`, and updates `Last Action Message` (or reports validation errors).
+- **timecardSwitchTask** (Webhook): Dedicated Timesheet row button webhook that reads the selected `Active Task` on the Timesheet row, closes the open `Task Punch`, opens a new `Task Punch`, and updates `Last Action Message`.
+- **timecardPunchOut** (Webhook): Dedicated Timesheet row button webhook that closes the user's active `Task Punch` and `Punch`, sets `Clock Status` to `Clocked Out`, and clears `Active Task` on the Timesheet row.
 - **syncCentralTasks** (Sync): Automated central task registry sync running 4x daily (`schedule: "6h"`) across all workspace task databases, embedding links back to the original task pages.
 
 ## Known Issues & Limitations

@@ -6,6 +6,7 @@ import {
   loadHierarchyLookups,
   RollupEnv,
   HierarchyLookups,
+  TX_CATEGORY_MAP_PROP,
   withRetries,
 } from "../../../utils";
 
@@ -76,7 +77,7 @@ async function retrieveTransaction(notion: Client, pageId: string): Promise<any>
 function extractUpdateContext(txPage: any): UpdateContext {
   const dateStr = txPage.properties?.Date?.date?.start;
   const monthKey = formatMonthKey(dateStr) ?? "";
-  const currentMapId = txPage.properties?.["🗺️ Financial Category mapping"]?.relation?.[0]?.id;
+  const currentMapId = txPage.properties?.[TX_CATEGORY_MAP_PROP]?.relation?.[0]?.id;
   const lastSyncedMapId = txPage.properties?.["Last Synced Category Mapping"]?.relation?.[0]?.id;
   return { txId: txPage.id, monthKey, currentMapId, lastSyncedMapId };
 }
@@ -181,7 +182,7 @@ function accumulateSingleTx(
   pTotals: Map<string, number>
 ): void {
   const amount = page.properties?.Amount?.number;
-  const mapId = page.properties?.["🗺️ Financial Category mapping"]?.relation?.[0]?.id;
+  const mapId = page.properties?.[TX_CATEGORY_MAP_PROP]?.relation?.[0]?.id;
   if (amount === undefined || amount === null || !mapId) return;
 
   const bId = lookups.mapToBudget.get(mapId);

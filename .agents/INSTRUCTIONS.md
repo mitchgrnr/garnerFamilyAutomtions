@@ -530,5 +530,8 @@ exec("sayHello", { name: "World" });
 Use this pattern to build up a suite of exec calls that covers each tool with representative inputs.
 
 ## Commit & Pull Request Guidelines
+- Always work on a dedicated feature (`feat/<scope>`) or bugfix (`fix/<scope>`) branch — never commit code changes directly to `main`.
+- Before modifying any capability that lacks a capability-level `README.md`, first create and commit its baseline `README.md` (including Purpose, Architecture, Technical Design, and Mermaid Sequence, Component, and Class diagrams) and link it in the root `README.md`.
+- Update the capability's `README.md` and diagrams alongside any code changes.
 - Messages typically use `feat(scope): ...`, `TASK-123: ...`, or version bumps.
 - PRs should describe changes, list commands run, and update examples if behavior changes.

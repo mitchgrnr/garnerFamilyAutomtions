@@ -1,33 +1,25 @@
-export interface TimecardActionPayloadData {
-  action: "punchIn" | "punchOut" | "switchTask";
-  userId: string;
-  timecardId?: string;
-  taskId?: string;
-  newTaskId?: string;
-  isManual?: boolean;
-}
+import { ParsedTimesheetWebhook, parseTimesheetWebhookBody } from "../../../services/timecard/webhookAdapter";
 
+/**
+ * Payload wrapper for general timecardAction webhook events.
+ */
 export class TimecardActionPayload {
-  data: TimecardActionPayloadData;
+	data: ParsedTimesheetWebhook;
 
-  constructor(data: TimecardActionPayloadData) {
-    this.data = data;
-  }
+	/**
+	 * Initializes payload wrapper.
+	 * @param data Parsed timesheet webhook payload.
+	 */
+	constructor(data: ParsedTimesheetWebhook) {
+		this.data = data;
+	}
 
-  static fromBody(body: unknown): TimecardActionPayload {
-    const raw = typeof body === "string" ? JSON.parse(body) : body;
-    if (raw?.action && raw?.userId) {
-      return new TimecardActionPayload(raw as TimecardActionPayloadData);
-    }
-    // Handle standard Notion automation event payload
-    if (raw?.source?.user_id && raw?.data?.id) {
-      const action = raw.action ?? "punchIn";
-      return new TimecardActionPayload({
-        action,
-        userId: raw.source.user_id,
-        timecardId: raw.data.id,
-      });
-    }
-    throw new TypeError("Invalid timecardAction webhook payload: missing action or userId");
-  }
+	/**
+	 * Parses raw webhook body into TimecardActionPayload.
+	 * @param body Raw incoming webhook body.
+	 * @returns Validated TimecardActionPayload instance.
+	 */
+	static fromBody(body: unknown): TimecardActionPayload {
+		return new TimecardActionPayload(parseTimesheetWebhookBody(body, "punchIn"));
+	}
 }

@@ -12,8 +12,21 @@ You are a highly constrained, ultra-low latency utility generator optimizing Not
 - **Schema-Driven Design**: Prefer creating new j schemas (src/schema/...) over repeated ad-hoc validation logic. Keep validation DRY.
 - **Ensure proper documentation**: Always keep project documentation updated, ensure each prompt is reviewed for any necessary updates to README and other project documentation.
 
+# Capability Documentation & Git Branching Rules
+- **Feature/Bug Branch Requirement**: Always create and use a dedicated feature or bug branch (`feat/...` or `fix/...`) before making any changes to the codebase. Long-term intent is for deployments to run from `main` after a pull request.
+- **Sub-README Requirement**: Every worker capability directory (`src/worker-definitions/{tools|syncs|webhooks|automations}/[capabilityName]/README.md`) MUST have a dedicated `README.md` linked from the root `README.md`.
+  - Each capability `README.md` must document:
+    1. **Purpose & Description**: High-level summary and operational schedule/trigger.
+    2. **General Architecture**: Data sources, environment variables, and external dependencies.
+    3. **Specific Technical Design**: Mapping down to the specific classes, interfaces, functions, and shared utilities in code.
+    4. **Mermaid Diagrams**: Must include a **Sequence Diagram** (`sequenceDiagram`), a **Component/Architecture Diagram** (`flowchart`), and a **Class/Data Model Diagram** (`classDiagram`).
+- **Baseline Documentation First (Pre-Change Invariant)**:
+  - Whenever changes are needed for a capability that does **not** yet have its `README.md` and diagrams, you MUST first generate the `README.md` (and root `README.md` link) reflecting the **current (as-is)** structure and **commit it to the branch BEFORE** making any code modifications or documenting the new changes.
+  - All subsequent code changes to a capability MUST include corresponding updates to its `README.md`, technical design, and Mermaid diagrams.
+
 # Notion Worker SDK Rules
 - **Modularity**: Every capability must live in its own directory under `src/worker-definitions/{tools|syncs|webhooks|automations}/[capabilityName]/`.
+  - `README.md`: Architectural and technical design documentation with Mermaid diagrams.
   - `index.ts`: Module entry point exposing the capability definition.
   - `definition.ts`: Export the metadata block (name, title, description, schema references, function reference).
   - `function.ts`: The actual execute handler.

@@ -1,6 +1,8 @@
 import { Client, iteratePaginatedAPI } from "@notionhq/client";
 import { withRetries } from "./retry";
 
+export const TX_CATEGORY_MAP_PROP = "Budget Line";
+
 export interface RollupEnv {
   FIN_TRANSACTIONS_DS_ID: string;
   CATEGORY_MAP_DS_ID: string;

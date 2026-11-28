@@ -5,6 +5,7 @@ import {
   loadHierarchyLookups,
   RollupEnv,
   HierarchyLookups,
+  TX_CATEGORY_MAP_PROP,
   withRetries,
   buildSyncResult,
 } from "../../../utils";
@@ -98,7 +99,7 @@ function accumulateTransaction(
   const amount = page.properties?.Amount?.number;
   if (!monthKey || amount === undefined || amount === null) return;
 
-  const mapId = page.properties?.["🗺️ Financial Category mapping"]?.relation?.[0]?.id;
+  const mapId = page.properties?.[TX_CATEGORY_MAP_PROP]?.relation?.[0]?.id;
   const budgetId = mapId ? lookups.mapToBudget.get(mapId) : undefined;
   const parentId = budgetId ? lookups.budgetToParent.get(budgetId) : undefined;
 

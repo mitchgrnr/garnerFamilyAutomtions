@@ -1,3 +1,5 @@
+import { TX_CATEGORY_MAP_PROP } from "../../../utils";
+
 export default async function ToolFunction({ input }: { input: any }, { notion }: { notion: any }, { process }: { process: any }):
     Promise<{
         status: "ok" | "skipped" | "error";
@@ -64,7 +66,7 @@ export default async function ToolFunction({ input }: { input: any }, { notion }
     await notion.pages.update({
         page_id: transactionPageId,
         properties: {
-            "🗺️ Financial Category mapping": { relation: [{ id: mappingPageId }] },
+            [TX_CATEGORY_MAP_PROP]: { relation: [{ id: mappingPageId }] },
         },
     });
 

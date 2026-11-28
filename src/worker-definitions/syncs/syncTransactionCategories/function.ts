@@ -1,6 +1,6 @@
 import { Client, iteratePaginatedAPI } from "@notionhq/client";
 import * as Builder from "@notionhq/workers/builder";
-import { withRetries } from "../../../utils";
+import { TX_CATEGORY_MAP_PROP, withRetries } from "../../../utils";
 
 interface SyncEnv {
   FIN_TRANSACTIONS_DS_ID: string;
@@ -34,7 +34,7 @@ export default async function SyncFunction(state: any, { notion }: { notion: any
 function queryUnmappedTransactions(notion: Client, dataSourceId: string) {
   return iteratePaginatedAPI(notion.dataSources.query, {
     data_source_id: dataSourceId,
-    filter: { property: "🗺️ Financial Category mapping", relation: { is_empty: true } },
+    filter: { property: TX_CATEGORY_MAP_PROP, relation: { is_empty: true } },
   });
 }
 
@@ -50,7 +50,7 @@ async function processTransactionCategory(notion: Client, page: any, env: SyncEn
   await withRetries(() =>
     notion.pages.update({
       page_id: page.id,
-      properties: { "🗺️ Financial Category mapping": { relation: [{ id: mappingPageId }] } },
+      properties: { [TX_CATEGORY_MAP_PROP]: { relation: [{ id: mappingPageId }] } },
     })
   );
   console.log(`Updated transaction ${page.id} with category mapping relation to page ID ${mappingPageId}.`);
