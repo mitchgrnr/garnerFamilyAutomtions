@@ -17,7 +17,10 @@ You are a highly constrained, ultra-low latency utility generator optimizing Not
 - **Ensure proper documentation**: Always keep project documentation updated, ensure each prompt is reviewed for any necessary updates to README and other project documentation.
 
 # Capability Documentation & Git Branching Rules
-- **Feature/Bug Branch Requirement**: Always create and use a dedicated feature or bug branch (`feat/...` or `fix/...`) before making any changes to the codebase. Long-term intent is for deployments to run from `main` after a pull request.
+- **Per-Chat Branch Isolation & Trunk-Based Lifecycle**:
+  - Each chat session must work in its own dedicated, short-lived branch (`feat/<scope>`, `fix/<scope>`, or `feature/<scope>`) branched directly from `main`—continuing on a previous chat's branch is the exception and requires explicit user instruction.
+  - At the start of any chat involving repository changes, check `git status` and the current branch. If the repo is still on a previous chat's branch with a clean working tree, confirm with the user whether to merge that completed branch into `main` first, then cut the new branch cleanly from `main`.
+  - Never commit directly to `main`; long-term intent is for deployments to run from `main` after merge/PR.
 - **Sub-README Requirement**: Every worker capability directory (`src/worker-definitions/{tools|syncs|webhooks|automations}/[capabilityName]/README.md`) MUST have a dedicated `README.md` linked from the root `README.md`.
   - Each capability `README.md` must document:
     1. **Purpose & Description**: High-level summary and operational schedule/trigger.

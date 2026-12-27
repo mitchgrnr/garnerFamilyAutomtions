@@ -532,7 +532,7 @@ exec("sayHello", { name: "World" });
 Use this pattern to build up a suite of exec calls that covers each tool with representative inputs.
 
 ## Commit & Pull Request Guidelines
-- Always work on a dedicated feature (`feat/<scope>`) or bugfix (`fix/<scope>`) branch — never commit code changes directly to `main`.
+- **One Branch Per Chat**: Each chat must work on its own dedicated feature (`feat/<scope>` / `feature/<scope>`) or bugfix (`fix/<scope>`) branch cut from `main` — never commit directly to `main` or stack unrelated chat work onto a leftover branch unless explicitly asked. If the workspace is on a previous chat's branch at session start, ask whether to merge it into `main` first before creating the new branch.
 - Before modifying any capability that lacks a capability-level `README.md`, first create and commit its baseline `README.md` (including Purpose, Architecture, Technical Design, and Mermaid Sequence, Component, and Class diagrams) and link it in the root `README.md`.
 - Update the capability's `README.md` and diagrams alongside any code changes.
 - Messages typically use `feat(scope): ...`, `TASK-123: ...`, or version bumps.
