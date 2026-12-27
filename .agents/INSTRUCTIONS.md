@@ -533,6 +533,8 @@ Use this pattern to build up a suite of exec calls that covers each tool with re
 
 ## Commit & Pull Request Guidelines
 - **One Branch Per Chat**: Each chat must work on its own dedicated feature (`feat/<scope>` / `feature/<scope>`) or bugfix (`fix/<scope>`) branch cut from `main` — never commit directly to `main` or stack unrelated chat work onto a leftover branch unless explicitly asked. If the workspace is on a previous chat's branch at session start, ask whether to merge it into `main` first before creating the new branch.
+- **Mandatory Plan Approval (`/plan`)**: Before modifying any codebase files, always produce an `implementation_plan.md` artifact (`RequestFeedback: true`) detailing the technical design, Mermaid schematics, and traceability chain, and wait for explicit human engineer approval before writing code.
+- **End-to-End Traceability**: Every change must trace cleanly from code (TSDoc `@remarks`/`@see` annotations) → technical documentation and Mermaid diagrams (`[capability]/README.md`) → business/process documentation (root `README.md`).
 - Before modifying any capability that lacks a capability-level `README.md`, first create and commit its baseline `README.md` (including Purpose, Architecture, Technical Design, and Mermaid Sequence, Component, and Class diagrams) and link it in the root `README.md`.
 - Update the capability's `README.md` and diagrams alongside any code changes.
 - Messages typically use `feat(scope): ...`, `TASK-123: ...`, or version bumps.

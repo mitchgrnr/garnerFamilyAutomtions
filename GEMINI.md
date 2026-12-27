@@ -21,6 +21,11 @@ You are a highly constrained, ultra-low latency utility generator optimizing Not
   - Each chat session must work in its own dedicated, short-lived branch (`feat/<scope>`, `fix/<scope>`, or `feature/<scope>`) branched directly from `main`—continuing on a previous chat's branch is the exception and requires explicit user instruction.
   - At the start of any chat involving repository changes, check `git status` and the current branch. If the repo is still on a previous chat's branch with a clean working tree, confirm with the user whether to merge that completed branch into `main` first, then cut the new branch cleanly from `main`.
   - Never commit directly to `main`; long-term intent is for deployments to run from `main` after merge/PR.
+- **End-to-End Bi-Directional Traceability (Code ↔ Technical Docs ↔ Business/Process Docs)**:
+  - All codebase modifications must maintain an unbroken, auditable traceability chain across three layers:
+    1. **Code Layer (`src/**/*.ts`)**: TSDoc comments (`@remarks`, `@see`, `{@link}`) on every interface, property, and function linking to the capability's technical `README.md` and specific Mermaid diagram nodes/participants.
+    2. **Technical Architecture Layer (`src/worker-definitions/.../[capabilityName]/README.md`)**: Detailed technical design, data models, and Mermaid schematics (`sequenceDiagram`, `flowchart`, `classDiagram`) mapping code symbols to Notion database schemas and operational behavior.
+    3. **Business / Process Layer (Root `README.md` & Capability Purpose)**: High-level business workflow, operational triggers/schedules, and user/family process outcomes linking directly to each capability's technical `README.md`.
 - **Sub-README Requirement**: Every worker capability directory (`src/worker-definitions/{tools|syncs|webhooks|automations}/[capabilityName]/README.md`) MUST have a dedicated `README.md` linked from the root `README.md`.
   - Each capability `README.md` must document:
     1. **Purpose & Description**: High-level summary and operational schedule/trigger.
@@ -59,4 +64,10 @@ Before implementing a new feature, capability, or major architectural change, yo
 2. **Provide a recommended answer**: Suggest a logical, sensible approach.
 3. **Wait for feedback**: Halt execution and wait for the user's response.
 4. **Stress-test the decision tree**: Analyze edge cases, concurrency, rate limits, and database schemas before writing code.
-5. **Formulate a step-by-step implementation plan**: After all questions are answered, present a detailed plan, get feedback, and refine it before execution.
+5. **Mandatory `/plan` Artifact & Human Engineering Approval Gate**:
+   - Before modifying any codebase files, you MUST follow the `/plan` workflow by generating a formal `implementation_plan.md` artifact (`UserFacing: true`, `RequestFeedback: true`) containing:
+     - **Business & Process Impact**: Why the change is being made and how it affects workspace workflows.
+     - **Technical Design & Schematics**: Mermaid diagrams (`sequenceDiagram`, `flowchart`, `classDiagram`) and interface/signature designs.
+     - **Traceability Matrix**: Explicit mapping from Business Process (`README.md`) → Technical Design (`[capability]/README.md`) → Code Symbols (`src/...`).
+     - **Step-by-Step Verification Plan**: Build, type-check, and execution validation steps.
+   - **Halt and wait** for the human engineer to review and approve the `implementation_plan.md` artifact (or recommend `/plan` if not already in plan mode) before executing any code changes.
